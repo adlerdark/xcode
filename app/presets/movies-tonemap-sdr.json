@@ -1,0 +1,38 @@
+{
+  "id": "movies-tonemap-sdr",
+  "name": "Movies — smaller H.265, HDR tone-mapped to SDR",
+  "description": "Same bitrate rules as \"keep HDR\", but HDR10, HLG and Dolby Vision (all profiles, including 5) are tone-mapped to standard SDR for screens without HDR, on the GPU (OpenCL, BT.2390 curve, as Jellyfin does) with a fast CPU fallback. All audio and subtitles are copied. Writes \"<name>.sdr.mkv\" next to the original and never replaces it.",
+  "match": {
+    "hevc_mode": "reencode_above",
+    "hevc_min_kbps": 0,
+    "skip_codecs": [
+      "av1"
+    ]
+  },
+  "bitrate": {
+    "mode": "relative"
+  },
+  "video": {
+    "max_fps": 0,
+    "bit_depth": "auto",
+    "hdr": "tonemap",
+    "tonemap_algo": "bt2390",
+    "compression_level": 1,
+    "bf": 2
+  },
+  "audio": {
+    "streams": "all",
+    "copy_codecs": [
+      "*"
+    ]
+  },
+  "subtitles": "all",
+  "output": {
+    "container": "mkv"
+  },
+  "replace": {
+    "mode": "sidecar",
+    "sidecar_suffix": ".sdr",
+    "min_savings_percent": 15
+  }
+}

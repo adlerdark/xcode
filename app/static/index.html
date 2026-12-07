@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Xcode</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎞️</text></svg>">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">🎞️ Xcode</div>
+  <nav class="tabs" id="tabs">
+    <button data-tab="dash" class="active">Dashboard</button>
+    <button data-tab="lib">Library</button>
+    <button data-tab="queue">Queue <span class="pill hidden" id="qcount"></span><span class="pill red hidden" id="fcount"></span></button>
+    <button data-tab="hist">History</button>
+    <button data-tab="presets">Presets</button>
+    <button data-tab="logs">Logs</button>
+    <button data-tab="settings">Settings</button>
+  </nav>
+  <div class="livechip" id="livechip" title="Open queue">
+    <span class="dot" id="livedot"></span>
+    <span class="ellip" id="livetext">…</span>
+    <div class="bar hidden" id="livebar"><i style="width:0"></i></div>
+    <button class="btn sm" id="pausebtn">Pause</button>
+  </div>
+</header>
+
+<main>
+  <!-- DASHBOARD -->
+  <section class="tab active" id="tab-dash">
+    <div class="row between wrap gap">
+      <div class="row gap"><label>Evaluate with preset</label><select class="inline" id="dashPreset"></select></div>
+      <div class="row gap"><span class="hint" id="dashUpdated"></span><button class="btn sm" id="dashRefresh">↻ Refresh</button></div>
+    </div>
+    <div id="sysWarn" class="card hidden" style="border-color:var(--err)"></div>
+    <div class="cards mt" id="dashRoots"></div>
+    <div class="grid2">
+      <div class="card"><h3>Converted so far</h3><div class="kpis" id="dashConv"></div>
+        <h4>Space saved per day (30 days)</h4><div class="spark" id="dashSpark"></div><div class="hint" id="dashSparkHint"></div></div>
+      <div class="card"><h3>Queue</h3><div id="dashQueue"></div><h4>System</h4><div id="dashSys" class="small"></div></div>
+    </div>
+  </section>
+
+  <!-- LIBRARY -->
+  <section class="tab" id="tab-lib">
+    <div class="libtop">
+      <div class="seg" id="rootSeg"></div>
+      <div class="crumbs grow" id="crumbs"></div>
+      <span class="hint" id="probeHint"></span>
+    </div>
+    <div class="libtop">
+      <input type="search" id="libFilter" placeholder="Filter by name…  (/ to focus)" style="max-width:280px">
+      <select class="inline" id="libStatus">
+        <option value="">All statuses</option>
+        <option value="convert">To convert</option>
+        <option value="converted">Converted</option>
+        <option value="skip">Skipped by rules</option>
+        <option value="queued,running">Queued / running</option>
+        <option value="failed,error,no_gain">Failed / problems</option>
+        <option value="unknown">Not probed</option>
+      </select>
+      <label>Preset</label><select class="inline" id="libPreset"></select>
+      <div class="grow"></div>
+      <button class="btn sm" id="selTodo" title="Select every file marked 'To convert' in this folder">Select to-convert</button>
+      <button class="btn sm" id="scanHere" title="Probe every video under this folder (recursive) so stats and previews are complete">🔍 Scan folder</button>
+      <button class="btn sm" id="libRefresh">↻</button>
+    </div>
+    <div class="libgrid nodetail" id="libgrid">
+      <div class="tablewrap">
+        <table class="files" id="files">
+          <thead><tr>
+            <th style="width:28px"><input type="checkbox" id="selAll"></th>
+            <th class="sort" data-k="name">Name</th>
+            <th class="sort num" data-k="size">Size</th>
+            <th class="sort" data-k="codec">Codec</th>
+            <th class="sort num" data-k="height">Res</th>
+            <th class="sort num" data-k="fps">FPS</th>
+            <th class="sort num" data-k="bitrate_kbps">Bitrate</th>
+            <th class="sort num" data-k="duration">Length</th>
+            <th class="sort num" data-k="target_kbps">Target</th>
+            <th class="sort" data-k="status">Status</th>
+          </tr></thead>
+          <tbody></tbody>
+        </table>
+        <div class="empty hidden" id="libEmpty">Nothing here.</div>
+      </div>
+      <div class="card detail hidden" id="detail"></div>
+    </div>
+    <div class="hint mt">Click to select · Ctrl/⌘-click to add or remove · Shift-click for a range · Ctrl+A selects all · double-click a folder to open it · Backspace goes up · Esc clears</div>
+  </section>
+
+  <!-- QUEUE -->
+  <section class="tab" id="tab-queue">
+    <div id="runningCards"></div>
+    <div class="card">
+      <div class="row between wrap gap">
+        <div class="seg" id="qSeg">
+          <button data-s="queued" class="active">Queued</button>
+          <button data-s="failed">Failed</button>
+          <button data-s="done,no_gain,skipped,cancelled">Finished</button>
+        </div>
+        <div class="row gap wrap">
+          <input type="search" id="qFilter" placeholder="Filter…" style="width:200px">
+          <button class="btn sm" data-qa="retry_failed">Retry all failed</button>
+          <button class="btn sm" data-qa="clear_finished">Clear finished</button>
+          <button class="btn sm" data-qa="clear_failed">Clear failed</button>
+          <button class="btn sm danger" data-qa="clear_queued">Clear queue</button>
+        </div>
+      </div>
+      <div class="hint mt" id="qSummary"></div>
+      <div class="tablewrap mt"><table id="qTable"><thead></thead><tbody></tbody></table>
+        <div class="empty hidden" id="qEmpty">Empty.</div></div>
+    </div>
+  </section>
+
+  <!-- HISTORY -->
+  <section class="tab" id="tab-hist">
+    <div class="card">
+      <div class="row between wrap gap">
+        <div class="kpis grow" id="hKpis" style="margin:0"></div>
+      </div>
+      <div class="tablewrap mt hidden" id="hRoots"><table><thead><tr>
+        <th>Library</th><th class="num">Entries</th><th class="num">Converted</th><th class="num">Before</th><th class="num">After</th><th class="num">Saved</th>
+      </tr></thead><tbody></tbody></table></div>
+      <div class="row gap wrap mt">
+        <input type="search" id="hFilter" placeholder="Search path…" style="max-width:320px">
+        <select class="inline" id="hResult"><option value="">All results</option><option value="converted">Converted</option><option value="no_gain">Original kept (no gain)</option></select>
+        <div class="grow"></div>
+        <a class="btn sm" href="/api/history.csv">⬇ Export CSV</a>
+      </div>
+      <div class="tablewrap mt"><table id="hTable"><thead><tr>
+        <th>Finished</th><th>File</th><th>Source</th><th class="num">Target</th><th class="num">Before</th><th class="num">After</th><th class="num">Saved</th><th class="num">Took</th><th>Via</th><th></th>
+      </tr></thead><tbody></tbody></table><div class="empty hidden" id="hEmpty">No conversions yet.</div></div>
+      <div class="row gap mt"><button class="btn sm" id="hMore">Load more</button></div>
+    </div>
+  </section>
+
+  <!-- PRESETS -->
+  <section class="tab" id="tab-presets">
+    <div class="pgrid">
+      <div class="card">
+        <div class="row between"><h3>Presets</h3><button class="btn sm" id="pImport">Import…</button></div>
+        <div class="plist" id="plist"></div>
+      </div>
+      <div class="card" id="peditor"></div>
+    </div>
+  </section>
+
+  <!-- LOGS -->
+  <section class="tab" id="tab-logs">
+    <div class="card">
+      <div class="row gap wrap">
+        <div class="seg" id="logLevel"><button data-l="" class="active">All</button><button data-l="WARNING,ERROR">Warnings &amp; errors</button></div>
+        <label class="check"><input type="checkbox" id="logFollow" checked> Follow</label>
+        <div class="grow"></div><span class="hint">Application log · per-file logs are in Queue → a job → Log</span>
+      </div>
+      <div class="log tall mt" id="appLog"></div>
+    </div>
+  </section>
+
+  <!-- SETTINGS -->
+  <section class="tab" id="tab-settings">
+    <div class="grid2">
+      <div class="card">
+        <h3>Queue</h3>
+        <label class="block">Default preset <select id="sDefault"></select></label>
+        <label class="block">Parallel conversions <input type="number" id="sConc" min="1" max="4"><div class="help">One GPU usually does best with 1–2. With several GPUs, jobs go to the least busy one, so set at least one per GPU.</div><div class="help warn" id="sConcHint"></div></label>
+        <label class="check mt"><input type="checkbox" id="sSchedOn"> Only start conversions during a time window</label>
+        <div class="row gap"><label>From</label><input type="time" id="sSchedStart" class="inline"><label>to</label><input type="time" id="sSchedEnd" class="inline"></div>
+        <div class="help">A conversion already running is allowed to finish. Windows may cross midnight (e.g. 22:00–07:00).</div>
+        <h3 class="mt2">Originals</h3>
+        <label class="block">When a file is replaced
+          <select id="sTrash"><option value="trash">Move the original to the trash folder</option><option value="delete">Delete the original</option></select>
+          <div class="help">Trash is <code>.xcode-trash/&lt;date&gt;/…</code> at the top of each media folder (same disk, so it's an instant move). History → Undo restores from it.</div></label>
+        <label class="block">Empty trash after (days) <input type="number" id="sTrashDays" min="0" step="0.5"></label>
+        <div id="trashInfo" class="small mt"></div>
+        <button class="btn sm danger mt" id="trashEmpty">Empty trash now</button>
+      </div>
+      <div class="card">
+        <h3>Library</h3>
+        <label class="block">Rescan every (hours, 0 = off) <input type="number" id="sScanHrs" min="0" step="1">
+          <div class="help">Probes new and changed files on every media folder. Watch folders below are scanned on the same timer.</div></label>
+        <h4>Watch folders (auto-queue)</h4>
+        <div class="help">On each rescan, eligible new files in these folders are queued automatically with the chosen preset.</div>
+        <div id="watchList"></div>
+        <button class="btn sm mt" id="watchAdd">+ Add watch folder</button>
+        <h3 class="mt2">Hardware</h3>
+        <div class="help">Xcode tests every GPU it can see each time it starts: Intel and AMD through VAAPI, NVIDIA through NVENC.
+          Without a working GPU it encodes in software on the CPU (works everywhere, much slower).</div>
+        <label class="row gap mt"><input type="checkbox" id="hwAuto"> Use every working GPU automatically</label>
+        <div id="hwList" class="mt"></div>
+        <div class="row gap mt"><button class="btn sm" id="hwDetect">🔍 Detect hardware</button><span class="hint" id="hwTime"></span></div>
+        <label class="block">Keep per-job logs (days) <input type="number" id="sLogDays" min="1"></label>
+      </div>
+    </div>
+    <div class="row end gap"><button class="btn primary" id="sSave">Save settings</button></div>
+  </section>
+</main>
+
+<div class="selbar hidden" id="selbar">
+  <span id="selInfo"></span>
+  <button class="btn primary" id="selQueue">Convert…</button>
+  <button class="btn sm" id="selProbe" title="Re-run ffprobe on the selection">Re-probe</button>
+  <button class="btn sm" id="selClear">Clear</button>
+</div>
+
+<div class="modal hidden" id="modal"><div class="box" id="modalBox"></div></div>
+<div class="toast" id="toast"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>

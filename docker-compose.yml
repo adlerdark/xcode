@@ -1,0 +1,30 @@
+# Xcode — batch H.265 transcoding with a web UI.
+#   docker compose up -d --build      then open http://<server>:8484
+# Put machine-specific mounts and settings in docker-compose.override.yml (compose merges it automatically).
+services:
+  xcode:
+    build: .
+    image: xcode:latest
+    container_name: xcode
+    restart: unless-stopped
+    ports:
+      - "${WEB_PORT:-8484}:8484"
+    devices:
+      - /dev/dri:/dev/dri                 # Intel / AMD GPU. Delete these two lines if the host has no /dev/dri.
+    # NVIDIA: install the NVIDIA Container Toolkit on the host, then uncomment this block.
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices: [{ driver: nvidia, count: all, capabilities: [gpu, video, compute, utility] }]
+    environment:
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
+      - TZ=${TZ:-Etc/UTC}
+      - AUTH_USER=${AUTH_USER:-}          # optional HTTP basic auth
+      - AUTH_PASS=${AUTH_PASS:-}
+    volumes:
+      - ./config:/config                  # settings, presets, database, logs
+      - ${MEDIA_DIR:-./media}:/media      # your library; add more as /media1, /media2 ...
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }

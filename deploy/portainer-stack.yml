@@ -1,0 +1,42 @@
+# Xcode - Portainer stack (Stacks -> Add stack -> Web editor), or `docker compose -f portainer-stack.yml up -d`.
+#
+# Runs straight from a checkout on the server: the app folder is mounted over /app,
+# so edits to app/static/* are live on the next browser refresh.
+#
+# RELOAD is OFF on purpose: a reload restarts the server and kills a running ffmpeg. The job is
+# re-queued and starts over, so set RELOAD=1 only while you are editing Python code.
+#
+# One-time setup (and again only when Dockerfile, entrypoint.sh or requirements.txt change):
+#   cd /path/to/xcode && docker build -t xcode:latest .
+#   then Portainer -> the stack -> Update the stack.
+services:
+  xcode:
+    image: xcode:latest
+    container_name: xcode
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    ports:
+      - "8484:8484"
+    devices:
+      - /dev/dri:/dev/dri                 # Intel / AMD GPU. Delete these two lines if the host has no /dev/dri.
+    # NVIDIA: install the NVIDIA Container Toolkit on the host, then uncomment this block.
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices: [{ driver: nvidia, count: all, capabilities: [gpu, video, compute, utility] }]
+    environment:
+      - PUID=1000
+      - PGID=1000
+      - TZ=Etc/UTC
+      - MEDIA_ROOTS=/media
+      - RELOAD=0
+      - AUTH_USER=${AUTH_USER:-}
+      - AUTH_PASS=${AUTH_PASS:-}
+    volumes:
+      - /path/to/xcode/app:/app
+      - /path/to/xcode/config:/config
+      - /path/to/your/media:/media        # add more as /media1, /media2 ... and list them in MEDIA_ROOTS

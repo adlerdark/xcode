@@ -1,0 +1,13 @@
+config/
+__pycache__/
+*.pyc
+.env
+*.sh.bak
+*.part.*
+
+# Local only
+docker-compose.override.yml
+deploy/*.local.yml
+scripts-to-check/
+*.sh
+!entrypoint.sh

@@ -1,0 +1,4 @@
+.git
+config
+**/__pycache__
+*.sh.bak

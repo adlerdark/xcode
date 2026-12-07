@@ -1,0 +1,5 @@
+{
+  "id": "standard",
+  "name": "H.265 — standard",
+  "description": "Skip H.265 and sample files; sources ≤ 5 Mbps get 0.7× their bitrate, everything else 4M (max 5M); cap 30 fps; copy AAC/AC3/E-AC3 audio, else AAC 192k. Replaces the original (original goes to trash)."
+}

@@ -1,0 +1,12 @@
+{
+  "id": "movies-keep-hdr",
+  "name": "Movies — smaller H.265, keep HDR & Dolby Vision",
+  "description": "For large films. Target = source video bitrate × 0.6 for H.265 sources or × 0.4 for H.264 and older, kept between a floor and cap for the size (4K 8–20 Mbps, 1080p 3–8 Mbps). Skips files it can't shrink by 15%. HDR10/HLG stay HDR (10-bit), Dolby Vision is kept. Every audio and subtitle track is copied untouched. Writes \"<name>.small.mkv\" next to the original and never replaces it.",
+  "match": { "hevc_mode": "reencode_above", "hevc_min_kbps": 0, "skip_codecs": ["av1"] },
+  "bitrate": { "mode": "relative" },
+  "video": { "max_fps": 0, "bit_depth": "auto", "hdr": "keep", "dolby_vision": "keep", "compression_level": 1, "bf": 2 },
+  "audio": { "streams": "all", "copy_codecs": ["*"] },
+  "subtitles": "all",
+  "output": { "container": "mkv" },
+  "replace": { "mode": "sidecar", "sidecar_suffix": ".small", "min_savings_percent": 15 }
+}

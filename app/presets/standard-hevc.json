@@ -1,0 +1,6 @@
+{
+  "id": "standard-hevc",
+  "name": "H.265 — standard, re-encode large HEVC",
+  "description": "Like the standard preset, but also re-encodes H.265 files above 6000 kbps down to 4M.",
+  "match": { "hevc_mode": "reencode_above", "hevc_min_kbps": 6000 }
+}
