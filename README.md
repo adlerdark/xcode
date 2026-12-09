@@ -97,3 +97,18 @@ ffmpeg is **jellyfin-ffmpeg 8** (Jellyfin's build, from repo.jellyfin.org), not 
 `tonemap_opencl` on the GPU, the same as Jellyfin, with the SIMD `tonemapx` filter as the CPU fallback. Both apply
 Dolby Vision metadata.
 Every converted HDR/DV file is checked after conversion to confirm it still probes as the HDR type it should be.
+
+## Sending files from another app
+
+Another app (for example [lustr](https://github.com/adlerdark/lustr)) can open Xcode in a new tab with some files
+ready to convert. Xcode shows its usual Convert dialog for them, and nothing is queued until you press **Queue**.
+
+- `POST /import`, a form (`application/x-www-form-urlencoded`) or JSON:
+  - `paths`: a JSON list, or one path per line (or repeat `path`, one path each)
+  - `source`: the sending app's name, shown in the dialog
+  - `check=1`: only report whether Xcode can see the files, without the Convert dialog
+- `GET /import?path=/media/a.mkv&path=/media/b.mp4&source=myapp` does the same for a few files.
+
+Both redirect to `/#import=<token>`. The list is kept in memory for an hour, up to 5000 files at a time.
+Paths are as **Xcode** sees them (its `/media*` folders). Files Xcode can't find are listed, along with its folders.
+Sending the files from a page form, not a script, means the browser handles Xcode's login (`AUTH_USER`) by itself.

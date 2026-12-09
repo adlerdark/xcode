@@ -333,8 +333,9 @@ async function showDetail(path) {
 }
 
 /* ------------------------------------------------------------------ queue dialog */
-function openQueueDialog(paths, presetId, force = false) {
+function openQueueDialog(paths, presetId, force = false, intro = '') {
   const box = modal(`<h3>Convert ${paths.length === 1 ? esc(base(paths[0])) : paths.length + ' items'}</h3>
+    ${intro}
     <div class="row gap wrap">
       <label class="block grow">Preset <select id="qdPreset"></select></label>
     </div>
@@ -377,6 +378,33 @@ function openQueueDialog(paths, presetId, force = false) {
     } catch (e) { fail(e); }
   };
   refresh();
+}
+
+/* ------------------------------------------------------------------ import: files sent from another app (POST /import) */
+// The other app opens /#import=<token>; this shows the usual Convert dialog for them. Nothing is queued until Queue.
+async function openImport(token) {
+  history.replaceState(null, '', '#queue');
+  const closeRow = '<div class="row end gap mt2"><button class="btn" id="imClose">Close</button></div>';
+  const show = html => { modal(html, true); $('#imClose').onclick = closeModal; };
+  let d;
+  try { d = await api('/api/import/' + encodeURIComponent(token)); }
+  catch (e) { return show(`<h3>Files sent to Xcode</h3><div class="err">${esc(e.message)}</div>${closeRow}`); }
+  const from = d.source ? `<b>${esc(d.source)}</b>` : 'another app';
+  const roots = d.roots.map(r => `<code>${esc(r.path)}</code>`).join(' ') || '<span class="err">none</span>';
+  const missing = !d.missing.length ? '' : `<div class="card mt" style="border-color:var(--warn)">
+      <div class="warn"><b>${d.missing.length}</b> file${d.missing.length > 1 ? 's' : ''} Xcode can't find:</div>
+      <div class="tablewrap mt" style="max-height:160px"><table><tbody>${d.missing.slice(0, 200).map(p => `<tr><td class="ellip small" title="${esc(p)}">${esc(p)}</td></tr>`).join('')}</tbody></table></div>
+      <div class="help mt">Xcode's media folders: ${roots}. The sending app has to give paths as Xcode sees them: the same files can be
+        mounted at a different folder in each container (in lustr: Settings → Other apps → Xcode → Folders).</div></div>`;
+  if (d.check) {
+    return show(`<h3>Connection check from ${from}</h3>
+      ${d.found.length ? `<div class="ok mt">✓ Xcode can see ${d.found.length === 1 ? 'this file' : `these ${d.found.length} files`}:</div>
+        <div class="small mt">${d.found.slice(0, 20).map(p => `<div class="ellip"><code>${esc(p)}</code></div>`).join('')}</div>` : ''}
+      ${missing}${closeRow}`);
+  }
+  if (!d.found.length) return show(`<h3>Files sent from ${from}</h3>${missing}${closeRow}`);
+  openQueueDialog(d.found, null, false,
+    `<div class="small muted">Sent from ${from}: ${d.found.length} file${d.found.length > 1 ? 's' : ''}. Check the preset, then Queue.</div>${missing}`);
 }
 
 /* ------------------------------------------------------------------ queue tab */
@@ -803,9 +831,11 @@ $('#trashEmpty').addEventListener('click', async () => {
     await loadPresets();
     S.roots = await api('/api/roots');
   } catch (e) { fail(e); }
-  const [tab, q] = location.hash.slice(1).split('?');
+  const imp = location.hash.match(/^#import=([\w-]+)/);
+  const [tab, q] = imp ? ['queue'] : location.hash.slice(1).split('?');
   L.path = q ? decodeURIComponent(q) : localStorage.lastPath || (S.roots[0] || {}).path || null;
   if (L.path && !S.roots.some(r => L.path === r.path || L.path.startsWith(r.path + '/'))) L.path = (S.roots[0] || {}).path || null;
   showTab(['dash', 'lib', 'queue', 'hist', 'presets', 'logs', 'settings'].includes(tab) ? tab : 'dash', false);
   pollStatus();
+  if (imp) openImport(imp[1]);
 })();

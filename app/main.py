@@ -368,6 +368,106 @@ async def enqueue(body: dict):
     return res
 
 
+# ---------------------------------------------------------------- import (files sent from another app, e.g. lustr)
+# Another app opens Xcode in a new tab with a form POST to /import (or a GET with ?path=...). The paths are kept
+# here for a while under a random token, and the page opens the usual Convert dialog for them: nothing is queued
+# until you press Queue there, so a page elsewhere can only suggest files, never start a conversion.
+IMPORT_TTL = 3600
+IMPORT_MAX_FILES = 5000
+IMPORT_MAX_BODY = 4 * 1024 ** 2
+_imports = {}                                   # token -> {"paths", "source", "check", "at"}
+
+
+def _import_clean_paths(raw):
+    out, seen = [], set()
+    for p in raw:
+        p = str(p or "").strip()
+        if p and p not in seen:
+            seen.add(p)
+            out.append(p)
+    if len(out) > IMPORT_MAX_FILES:
+        raise ValueError(f"too many files (at most {IMPORT_MAX_FILES} at a time)")
+    return out
+
+
+def _import_store(paths, source="", check=False):
+    now = time.time()
+    for k in [k for k, v in _imports.items() if now - v["at"] > IMPORT_TTL]:
+        del _imports[k]
+    while len(_imports) >= 50:                  # the oldest go first
+        del _imports[min(_imports, key=lambda k: _imports[k]["at"])]
+    token = secrets.token_urlsafe(12)
+    _imports[token] = {"paths": paths, "source": re.sub(r"[^\w .-]", "", str(source or ""))[:40],
+                       "check": bool(check), "at": now}
+    return token
+
+
+def _import_redirect(paths, source, check):
+    if not paths:
+        raise HTTPException(400, "no files were sent")
+    token = _import_store(paths, source, check)
+    log.info("Import from %s: %d file(s)%s", source or "a link", len(paths), " (check)" if check else "")
+    return Response(status_code=303, headers={"Location": f"/#import={token}"})
+
+
+def _truthy(v):
+    return str(v or "").lower() in ("1", "true", "yes", "on")
+
+
+@app.get("/import")
+def import_get(request: Request):
+    """/import?path=/media/a.mkv&path=/media/b.mp4&source=lustr[&check=1]"""
+    q = request.query_params
+    return _import_redirect(_import_clean_paths(q.getlist("path")), q.get("source"), _truthy(q.get("check")))
+
+
+@app.post("/import")
+async def import_post(request: Request):
+    """A form POST (application/x-www-form-urlencoded) or JSON. paths: a JSON list, or one path per line;
+    path: repeated, one each. Also source (the sending app's name) and check (only say whether the files are found)."""
+    body = await request.body()
+    if len(body) > IMPORT_MAX_BODY:
+        raise HTTPException(413, "too much sent at once")
+    ct = request.headers.get("content-type", "")
+    if "json" in ct:
+        data = json.loads(body or b"{}")
+        raw, source, check = data.get("paths") or [], data.get("source"), data.get("check")
+    else:
+        from urllib.parse import parse_qs
+        form = parse_qs(body.decode("utf-8", "replace"), keep_blank_values=False)
+        raw = list(form.get("path", []))
+        for v in form.get("paths", []):
+            v = v.strip()
+            if v.startswith("["):
+                raw.extend(json.loads(v))
+            else:
+                raw.extend(v.splitlines())
+        source, check = (form.get("source") or [""])[0], (form.get("check") or [""])[0]
+    if not isinstance(raw, list):
+        raise ValueError("paths must be a list")
+    return _import_redirect(_import_clean_paths(raw), source, _truthy(check))
+
+
+@app.get("/api/import/{token}")
+def import_get_files(token: str):
+    """What was sent: which files Xcode can see (inside a media folder, a file that exists) and which it can't."""
+    item = _imports.get(token)
+    if not item or time.time() - item["at"] > IMPORT_TTL:
+        raise HTTPException(404, "This list has expired (they last an hour). Send the files again.")
+    found, missing = [], []
+    for p in item["paths"]:
+        try:
+            rp = engine.safe_path(p)
+            if os.path.isfile(rp):
+                found.append(rp)
+                continue
+        except ValueError:
+            pass
+        missing.append(p)
+    return {"source": item["source"], "check": item["check"], "found": found, "missing": missing,
+            "roots": [{"name": n, "path": r} for n, r in ROOTS.items()]}
+
+
 @app.post("/api/scan")
 def scan(body: dict):
     path = engine.safe_path(body.get("path") or "")
