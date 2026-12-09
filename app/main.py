@@ -20,7 +20,7 @@ from fastapi.staticfiles import StaticFiles
 
 import hw
 import media
-from db import DB, _like_prefix
+from db import DB, _like_prefix, protected_by
 from worker import Engine, fmt_size
 
 APP_DIR = Path(__file__).parent
@@ -227,10 +227,13 @@ def _job_index(paths):
     return res
 
 
-def file_status(path, rec, preset, job, conv):
-    """One status for the UI: running|queued|failed|converted|no_gain|convert|skip|unknown|error."""
+def file_status(path, rec, preset, job, conv, prot=None):
+    """One status for the UI: running|queued|protected|failed|converted|no_gain|convert|skip|unknown|error."""
     if job and job["status"] in ("running", "queued"):
         return job["status"], job.get("message") or ""
+    pby = protected_by(path, prot or set())
+    if pby:
+        return "protected", "protected: never replaced" + ("" if pby == path else f" (folder {pby})")
     if conv:
         if conv["result"] == "converted" and conv.get("output_path") == path:
             saved = 100 * (1 - conv["out_size"] / conv["src_size"]) if conv["src_size"] else 0
@@ -278,9 +281,10 @@ def browse(path: str, preset: str = ""):
             continue
     jobs = _job_index(f["path"] for f in files)
     conv = db.converted_lookup(f["path"] for f in files)
+    prot = db.protected_paths()
     for f in files:
         rec = f.pop("_rec")
-        st, why = file_status(f["path"], rec, p, jobs.get(f["path"]), conv.get(f["path"]))
+        st, why = file_status(f["path"], rec, p, jobs.get(f["path"]), conv.get(f["path"]), prot)
         f.update(status=st, reason=why)
         if rec:
             f.update({k: rec.get(k) for k in ("codec", "width", "height", "fps", "bitrate_kbps", "duration", "probe_error")})
@@ -309,15 +313,17 @@ def browse(path: str, preset: str = ""):
             a["bytes"] += r["size"] or 0
             if r.get("codec") == "hevc":
                 a["hevc"] += 1
-            if media.plan(p, r)["action"] == "convert" and not r.get("tagged"):
+            if media.plan(p, r)["action"] == "convert" and not r.get("tagged") and not protected_by(r["path"], prot):
                 a["todo"] += 1
                 a["todo_bytes"] += r["size"] or 0
         for x in dirs:
             x.update(agg[x["path"]])
+    for x in dirs:
+        x["protected"] = bool(protected_by(x["path"], prot))
     if stale:
         engine.probe_in_background(stale[:500])
     root = engine.root_of(d)
-    return {"path": d, "root": root, "parent": None if d == root else os.path.dirname(d),
+    return {"path": d, "root": root, "protected": protected_by(d, prot), "parent": None if d == root else os.path.dirname(d),
             "dirs": dirs, "files": files, "probing": len(stale)}
 
 
@@ -352,6 +358,7 @@ async def file_detail(path: str, preset: str = ""):
         out["encoder"] = enc["name"]
         out["cmds"] = [{"label": label, "cmd": " ".join(_shq(c) for c in media.build_ffmpeg(p, rec, pl, f, tmp, mode, enc, "preview"))}
                        for mode, label in media.attempts(p, rec, pl, enc)]
+    out["protected"] = protected_by(f, db.protected_paths())
     out["history"] = db.q("SELECT * FROM history WHERE source_path=? OR output_path=? ORDER BY id DESC", (f, f))
     out["jobs"] = db.q("SELECT id,status,message,created_at,finished_at FROM jobs WHERE path=? ORDER BY id DESC LIMIT 10", (f,))
     return out
@@ -365,7 +372,7 @@ def _shq(s):
 @app.post("/api/preview")
 async def preview(body: dict):
     return await asyncio.to_thread(engine.preview, body.get("paths", []), body.get("preset_id") or cfg.default_preset()["id"],
-                                   bool(body.get("recursive", True)), bool(body.get("force")))
+                                   bool(body.get("recursive", True)), bool(body.get("force")), 5000, bool(body.get("override")))
 
 
 @app.post("/api/enqueue")
@@ -374,8 +381,32 @@ async def enqueue(body: dict):
     if not paths:
         raise HTTPException(400, "nothing selected")
     res = engine.enqueue(paths, body.get("preset_id") or cfg.default_preset()["id"], bool(body.get("recursive", True)),
-                         bool(body.get("force")), only_eligible=True, batch=body.get("batch"))
+                         bool(body.get("force")), only_eligible=True, batch=body.get("batch"), override=bool(body.get("override")))
     return res
+
+
+@app.get("/api/protected")
+def protected_list():
+    return [{"path": r["path"], "created_at": r["created_at"], "exists": os.path.exists(r["path"]),
+             "dir": os.path.isdir(r["path"])} for r in db.q("SELECT * FROM protected ORDER BY path")]
+
+
+@app.post("/api/protect")
+def protect(body: dict):
+    """{paths: [...], protect: true|false}. Files or folders; a folder covers everything under it."""
+    on = bool(body.get("protect", True))
+    paths = [p.rstrip("/") for p in body.get("paths", [])]
+    # Unprotecting matches the stored path as given too, so entries whose file has gone can still be removed.
+    paths = [engine.safe_path(p) for p in paths] if on else list({*paths, *map(os.path.realpath, paths)})
+    db.set_protected(paths, on)
+    if on:   # anything already waiting in the queue is taken out
+        for p in paths:
+            pre = _like_prefix(p) + "/%"
+            db.x("UPDATE jobs SET status='cancelled', message='protected', finished_at=? WHERE status='queued' "
+                 "AND override_protect=0 AND (path=? OR path LIKE ? ESCAPE '\\')", (time.time(), p, pre))
+    log.info("%s %d path(s)", "Protected" if on else "Unprotected", len(paths))
+    _stats_cache["t"] = 0
+    return {"ok": True, "count": len(paths)}
 
 
 # ---------------------------------------------------------------- import (files sent from another app, e.g. lustr)
@@ -700,6 +731,7 @@ def stats(preset: str = "", refresh: int = 0):
         return _stats_cache["v"]
     conv = {r["output_path"] for r in db.q("SELECT output_path FROM history WHERE result='converted'")}
     nogain = {r["source_path"] for r in db.q("SELECT source_path FROM history WHERE result='no_gain'")}
+    prot = db.protected_paths()
     per = _history_by_root("WHERE result='converted'")
     roots_out = []
     for name, root in ROOTS.items():
@@ -718,7 +750,7 @@ def stats(preset: str = "", refresh: int = 0):
             if r["path"] in conv or r.get("tagged"):
                 s["converted"] += 1
                 continue
-            if r["path"] in nogain:
+            if r["path"] in nogain or protected_by(r["path"], prot):
                 continue
             pl = media.plan(p, r)
             if pl["action"] == "convert":

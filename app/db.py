@@ -79,6 +79,12 @@ CREATE TABLE IF NOT EXISTS history (
 );
 CREATE INDEX IF NOT EXISTS history_src ON history(source_path);
 CREATE INDEX IF NOT EXISTS history_out ON history(output_path);
+
+-- Files (or folders: everything under them) that are never converted or replaced unless overridden per file.
+CREATE TABLE IF NOT EXISTS protected (
+    path TEXT PRIMARY KEY,
+    created_at REAL
+);
 """
 
 
@@ -101,6 +107,9 @@ class DB:
             for col, typ in FILE_COLUMNS_ADDED:
                 if col not in have:
                     self.conn.execute(f"ALTER TABLE files ADD COLUMN {col} {typ}")
+            have = {r[1] for r in self.conn.execute("PRAGMA table_info(jobs)")}
+            if "override_protect" not in have:   # 1 = the user chose to convert this protected file anyway
+                self.conn.execute("ALTER TABLE jobs ADD COLUMN override_protect INTEGER DEFAULT 0")
 
     def q(self, sql, args=()):
         with self.lock:
@@ -166,6 +175,16 @@ class DB:
         cols = list(kw)
         self.x(f"INSERT INTO history ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})", list(kw.values()))
 
+    # ---- protection -------------------------------------------------
+    def protected_paths(self):
+        return {r["path"] for r in self.q("SELECT path FROM protected")}
+
+    def set_protected(self, paths, on: bool):
+        if on:
+            self.many("INSERT OR IGNORE INTO protected (path, created_at) VALUES (?, ?)", [(p, time.time()) for p in paths])
+        else:
+            self.many("DELETE FROM protected WHERE path=?", [(p,) for p in paths])
+
     def converted_lookup(self, paths):
         """Return {path: history row} for paths that are a conversion output or a converted/no-gain source."""
         out = {}
@@ -180,6 +199,19 @@ class DB:
                 if r["source_path"] in chunk:
                     out.setdefault(r["source_path"], r)
         return out
+
+
+def protected_by(path: str, prot: set):
+    """The protected path covering this file: itself or a folder above it; None if not protected."""
+    p = path.rstrip("/")
+    while prot and p:
+        if p in prot:
+            return p
+        parent = p.rsplit("/", 1)[0]
+        if parent == p:
+            break
+        p = parent
+    return None
 
 
 def _like_prefix(s: str) -> str:

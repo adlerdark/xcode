@@ -20,7 +20,7 @@ const fmtPct = (a, b) => b ? (100 * (1 - a / b)).toFixed(1) + '%' : '';
 const base = p => p.split('/').pop();
 const dirn = p => p.slice(0, p.lastIndexOf('/'));
 const res = f => f.height ? (f.height >= 2000 ? '4K' : f.height >= 1400 ? '1440p' : f.height >= 1000 ? '1080p' : f.height >= 700 ? '720p' : f.height + 'p') : '';
-const STATUS_LABEL = { convert: 'To convert', converted: 'Converted', skip: 'Skip', unknown: 'Probing…', failed: 'Failed', error: 'Error', queued: 'Queued', running: 'Converting', no_gain: 'Kept original', done: 'Done', skipped: 'Skipped', cancelled: 'Cancelled' };
+const STATUS_LABEL = { convert: 'To convert', converted: 'Converted', skip: 'Skip', unknown: 'Probing…', failed: 'Failed', error: 'Error', queued: 'Queued', running: 'Converting', protected: '🔒 Protected', active: 'Already queued', no_gain: 'Kept original', done: 'Done', skipped: 'Skipped', cancelled: 'Cancelled' };
 const badge = (s, title = '') => `<span class="badge b-${esc(s)}" title="${esc(title)}">${esc(STATUS_LABEL[s] || s)}</span>`;
 function toast(msg, kind = '') { const d = document.createElement('div'); d.className = kind; d.textContent = msg; $('#toast').append(d); setTimeout(() => d.remove(), kind === 'err' ? 8000 : 4000); }
 const fail = e => toast(e.message || String(e), 'err');
@@ -212,9 +212,9 @@ function renderFiles() {
       if (r.type === 'dir') {
         const sum = r.files ? `${r.files} probed · ${fmtSize(r.bytes)}` : '';
         return `<tr data-i="${i}" class="${s}"><td><input type="checkbox" ${s ? 'checked' : ''}></td>
-          <td class="name"><div class="nm"><span class="ico">📁</span><span>${esc(r.name)}</span></div></td>
+          <td class="name"><div class="nm"><span class="ico">📁</span><span>${esc(r.name)}</span>${r.protected ? ' <span title="Protected: nothing in here is converted or replaced">🔒</span>' : ''}</div></td>
           <td class="num muted">${r.bytes ? fmtSize(r.bytes) : ''}</td><td colspan="6" class="muted small">${sum}${r.hevc ? ` · ${r.hevc} H.265` : ''}</td>
-          <td>${r.todo ? `<span class="badge b-convert">${r.todo} to convert</span>` : r.files ? '<span class="badge b-converted">✓ nothing to do</span>' : ''}</td></tr>`;
+          <td>${r.protected ? badge('protected', 'Nothing in this folder is converted or replaced') : r.todo ? `<span class="badge b-convert">${r.todo} to convert</span>` : r.files ? '<span class="badge b-converted">✓ nothing to do</span>' : ''}</td></tr>`;
       }
       const tgt = r.target_kbps && r.status === 'convert' ? fmtKbps(r.target_kbps) : '';
       const job = r.status === 'running' && S.status ? (S.status.running.find(j => j.path === r.path) || {}).live : null;
@@ -275,6 +275,16 @@ $('#selClear').addEventListener('click', () => setSel([]));
 $('#selTodo').addEventListener('click', () => { const t = L.rows.filter(r => r.type === 'file' ? r.status === 'convert' : r.todo > 0).map(r => r.path); setSel(t); if (!t.length) toast('Nothing to convert here (by the selected preset).'); });
 $('#selQueue').addEventListener('click', () => openQueueDialog([...L.sel], $('#libPreset').value));
 $('#selProbe').addEventListener('click', async () => { try { const r = await api('/api/probe', { method: 'POST', body: { paths: [...L.sel] } }); toast(`Re-probing ${r.probing} file(s)…`); setTimeout(() => libLoad(L.path, true), 1500); } catch (e) { fail(e); } });
+async function setProtected(paths, on) {
+  try {
+    const r = await api('/api/protect', { method: 'POST', body: { paths, protect: on } });
+    toast(on ? `Protected ${r.count} item(s). They won't be converted or replaced.` : `Removed protection from ${r.count} item(s).`, 'ok');
+    if (L.path) { await libLoad(L.path, true); if (L.focus) showDetail(L.focus); }
+    if (S.tab === 'settings') loadSettings();
+  } catch (e) { fail(e); }
+}
+$('#selProtect').addEventListener('click', () => setProtected([...L.sel], true));
+$('#selUnprotect').addEventListener('click', () => setProtected([...L.sel], false));
 $('#libFilter').addEventListener('input', debounce(renderFiles, 120));
 $('#libStatus').addEventListener('change', renderFiles);
 $('#libPreset').addEventListener('change', () => libLoad(L.path));
@@ -322,10 +332,13 @@ async function showDetail(path) {
         ${d.cmds.map((c, i) => `<div class="small muted mt">${d.cmds.length > 1 ? (i ? 'Fallback · ' : 'Try 1 · ') : ''}${esc(c.label)}</div><pre>${esc(c.cmd)}</pre>`).join('')}</details>` : ''}
       ${d.history.length ? `<h4>History</h4>${d.history.map(h => `<div class="small">${fmtTime(h.finished_at)} · ${badge(h.result === 'converted' ? 'converted' : 'no_gain')} ${fmtSize(h.src_size)} → ${fmtSize(h.out_size)}</div>`).join('')}` : ''}
       ${d.jobs.length ? `<h4>Jobs</h4>${d.jobs.map(j => `<div class="small">#${j.id} ${badge(j.status)} <span class="muted">${esc(j.message || '')}</span> <a href="#" data-log="${j.id}">log</a></div>`).join('')}` : ''}
+      ${d.protected ? `<div class="hint mt">🔒 Protected${d.protected !== path ? ` by the folder <code>${esc(d.protected)}</code>` : ''}: never converted or replaced. Convert… lets you override it for this file.</div>` : ''}
       <div class="row gap mt2 wrap">
         <button class="btn primary sm" data-q="1">Convert…</button>
         <button class="btn sm" data-force="1" title="Queue even if the preset would skip it">Force convert</button>
+        ${d.protected === path ? '<button class="btn sm" data-prot="0">Unprotect</button>' : d.protected ? '' : '<button class="btn sm" data-prot="1" title="Never convert or replace this file">🔒 Protect</button>'}
       </div>`;
+    const pb = el.querySelector('[data-prot]'); if (pb) pb.onclick = () => setProtected([path], pb.dataset.prot === '1');
     el.querySelector('[data-q]').onclick = () => openQueueDialog([path], $('#libPreset').value);
     el.querySelector('[data-force]').onclick = () => openQueueDialog([path], $('#libPreset').value, true);
     $$('[data-log]', el).forEach(a => a.onclick = ev => { ev.preventDefault(); showJobLog(+a.dataset.log); });
@@ -343,6 +356,7 @@ function openQueueDialog(paths, presetId, force = false, intro = '') {
       <label class="check"><input type="checkbox" id="qdRec" checked> Include sub-folders</label>
       <label class="check" title="Queue files the preset would skip (already H.265, below thresholds, sample files, already converted)"><input type="checkbox" id="qdForce" ${force ? 'checked' : ''}> Ignore skip rules (force)</label>
     </div>
+    <label class="check hidden warn" id="qdOvrWrap"><input type="checkbox" id="qdOvr"> <span></span></label>
     <label class="block">Batch label (optional) <input type="text" id="qdBatch" placeholder="e.g. Season 3 cleanup"></label>
     <div id="qdPrev" class="mt"><div class="muted">Working out what will be converted…</div></div>
     <div class="row end gap mt2"><button class="btn" id="qdCancel">Cancel</button><button class="btn primary" id="qdGo" disabled>Queue</button></div>`, true);
@@ -350,7 +364,9 @@ function openQueueDialog(paths, presetId, force = false, intro = '') {
   const refresh = debounce(async () => {
     $('#qdGo').disabled = true;
     try {
-      const pv = await api('/api/preview', { method: 'POST', body: { paths, preset_id: $('#qdPreset').value, recursive: $('#qdRec').checked, force: $('#qdForce').checked } });
+      const pv = await api('/api/preview', { method: 'POST', body: { paths, preset_id: $('#qdPreset').value, recursive: $('#qdRec').checked, force: $('#qdForce').checked, override: $('#qdOvr').checked } });
+      $('#qdOvrWrap').classList.toggle('hidden', !pv.protected_direct);
+      $('#qdOvrWrap span').textContent = `Override protection: convert ${pv.protected_direct === 1 ? 'the protected file' : `the ${pv.protected_direct} protected files`} you picked (may replace the original)`;
       const n = pv.convert + pv.unknown;
       const reasons = Object.entries(pv.reasons).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<span>${esc(k)}: <b>${v}</b></span>`).join(' · ');
       const shown = pv.files.slice().sort((a, b) => (a.action !== 'convert') - (b.action !== 'convert')).slice(0, 300);
@@ -358,9 +374,9 @@ function openQueueDialog(paths, presetId, force = false, intro = '') {
           <div class="kpi"><b>${pv.total}</b><span>videos found</span></div>
           <div class="kpi"><b class="ok">${pv.convert}</b><span>will convert (${fmtSize(pv.convert_bytes)})</span></div>
           <div class="kpi"><b>${pv.unknown}</b><span>not probed yet (checked when they run)</span></div>
-          <div class="kpi"><b>${pv.skip + (pv.converted || 0) + (pv.active || 0)}</b><span>skipped</span></div>
+          <div class="kpi"><b>${pv.skip + (pv.converted || 0) + (pv.active || 0) + (pv.protected || 0)}</b><span>skipped</span></div>
           <div class="kpi"><b>~${fmtSize(Math.max(0, pv.convert_bytes - pv.est_out_bytes))}</b><span>estimated savings</span></div></div>
-        ${reasons || pv.converted || pv.active ? `<div class="small muted">Skipping — ${reasons}${pv.converted ? ` · already converted: <b>${pv.converted}</b>` : ''}${pv.active ? ` · already queued: <b>${pv.active}</b>` : ''}</div>` : ''}
+        ${reasons || pv.converted || pv.active || pv.protected ? `<div class="small muted">Skipping — ${reasons}${pv.converted ? ` · already converted: <b>${pv.converted}</b>` : ''}${pv.active ? ` · already queued: <b>${pv.active}</b>` : ''}${pv.protected ? ` · 🔒 protected: <b>${pv.protected}</b>` : ''}</div>` : ''}
         ${shown.length ? `<div class="tablewrap mt" style="max-height:300px"><table><thead><tr><th>File</th><th class="num">Size</th><th class="num">Target</th><th>Why</th></tr></thead><tbody>
           ${shown.map(f => `<tr><td class="ellip" style="max-width:420px" title="${esc(f.path)}">${esc(base(f.path))} <span class="muted small">${esc(dirn(f.path).slice(-40))}</span></td><td class="num">${fmtSize(f.size)}</td><td class="num">${f.action === 'convert' ? fmtKbps(f.target_kbps) : ''}</td><td>${badge(f.action)} <span class="small muted">${esc(f.reason)}</span></td></tr>`).join('')}
           </tbody></table></div>` : ''}`;
@@ -368,11 +384,11 @@ function openQueueDialog(paths, presetId, force = false, intro = '') {
       $('#qdGo').disabled = !n;
     } catch (e) { $('#qdPrev').innerHTML = `<div class="err">${esc(e.message)}</div>`; }
   }, 150);
-  ['#qdPreset', '#qdRec', '#qdForce'].forEach(s => $(s).addEventListener('change', refresh));
+  ['#qdPreset', '#qdRec', '#qdForce', '#qdOvr'].forEach(s => $(s).addEventListener('change', refresh));
   $('#qdCancel').onclick = closeModal;
   $('#qdGo').onclick = async () => {
     try {
-      const r = await api('/api/enqueue', { method: 'POST', body: { paths, preset_id: $('#qdPreset').value, recursive: $('#qdRec').checked, force: $('#qdForce').checked, batch: $('#qdBatch').value || null } });
+      const r = await api('/api/enqueue', { method: 'POST', body: { paths, preset_id: $('#qdPreset').value, recursive: $('#qdRec').checked, force: $('#qdForce').checked, override: $('#qdOvr').checked, batch: $('#qdBatch').value || null } });
       toast(`Queued ${r.queued} file(s)${r.skipped ? `, skipped ${r.skipped}` : ''}.`, 'ok');
       closeModal(); setSel([]); if (L.path) libLoad(L.path, true);
     } catch (e) { fail(e); }
@@ -762,6 +778,10 @@ async function loadSettings() {
     renderHw(await api('/api/hardware'), s.encoders);
     $('#trashInfo').innerHTML = t.roots.map(r => `<div><code>${esc(r.path)}</code>: ${r.files} file(s), ${fmtSize(r.bytes)}</div>`).join('');
     renderWatches(s.watch_folders || []);
+    const prot = await api('/api/protected');
+    $('#protList').innerHTML = prot.map(x => `<div class="row gap" style="margin:3px 0"><span>${x.dir ? '📁' : '🎬'}</span>
+      <code class="grow ellip" title="${esc(x.path)}">${esc(x.path)}</code>${x.exists ? '' : '<span class="muted">(missing)</span>'}
+      <button class="btn sm icon" data-unprot="${esc(x.path)}" title="Remove protection">✕</button></div>`).join('') || '<div class="hint">Nothing protected.</div>';
   } catch (e) { fail(e); }
 }
 function renderWatches(ws) {
@@ -773,6 +793,7 @@ function renderWatches(ws) {
 }
 const readWatches = () => $$('#watchList [data-w]').map(r => ({ enabled: $('[data-f=enabled]', r).checked, path: $('[data-f=path]', r).value.trim(), preset_id: $('[data-f=preset_id]', r).value })).filter(w => w.path);
 $('#watchAdd').addEventListener('click', () => renderWatches([...readWatches(), { enabled: true, path: L.path || (S.roots[0] || {}).path || '', preset_id: S.defaultPreset }]));
+$('#protList').addEventListener('click', e => { const b = e.target.closest('[data-unprot]'); if (b) setProtected([b.dataset.unprot], false); });
 $('#watchList').addEventListener('click', e => { const b = e.target.closest('[data-del]'); if (b) { const w = readWatches(); w.splice(+b.dataset.del, 1); renderWatches(w); } });
 $('#sSave').addEventListener('click', async () => {
   try {

@@ -60,6 +60,7 @@
         <option value="queued,running">Queued / running</option>
         <option value="failed,error,no_gain">Failed / problems</option>
         <option value="unknown">Not probed</option>
+        <option value="protected">🔒 Protected</option>
       </select>
       <label>Preset</label><select class="inline" id="libPreset"></select>
       <div class="grow"></div>
@@ -180,6 +181,10 @@
       </div>
       <div class="card">
         <h3>Library</h3>
+        <h4>🔒 Protected</h4>
+        <div class="help">Never converted or replaced: not by folder queues, Queue all, watch folders, retries or force.
+          To convert one anyway, select that file itself and tick the override in the Convert dialog. Protect from Library → select → 🔒 Protect.</div>
+        <div id="protList" class="small mt"></div>
         <label class="block">Rescan every (hours, 0 = off) <input type="number" id="sScanHrs" min="0" step="1">
           <div class="help">Probes new and changed files on every media folder. Watch folders below are scanned on the same timer.</div></label>
         <h4>Watch folders (auto-queue)</h4>
@@ -203,6 +208,8 @@
   <span id="selInfo"></span>
   <button class="btn primary" id="selQueue">Convert…</button>
   <button class="btn sm" id="selProbe" title="Re-run ffprobe on the selection">Re-probe</button>
+  <button class="btn sm" id="selProtect" title="Never convert or replace these (a folder covers everything in it)">🔒 Protect</button>
+  <button class="btn sm" id="selUnprotect">Unprotect</button>
   <button class="btn sm" id="selClear">Clear</button>
 </div>
 

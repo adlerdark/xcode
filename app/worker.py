@@ -12,7 +12,7 @@ from pathlib import Path
 
 import hw
 import media
-from db import DB
+from db import DB, protected_by
 
 log = logging.getLogger("xcode")
 
@@ -233,12 +233,26 @@ class Engine:
             return {"action": "unknown", "reason": "not probed yet"}, None
         return media.plan(preset, rec, force), rec
 
-    def preview(self, paths, preset_id, recursive=True, force=False, limit=5000):
+    def _direct_files(self, paths):
+        """Files the user picked one by one (not found inside a picked folder): the only ones a protection override applies to."""
+        out = set()
+        for p in paths:
+            try:
+                f = self.safe_path(p)
+            except ValueError:
+                continue
+            if os.path.isfile(f):
+                out.add(f)
+        return out
+
+    def preview(self, paths, preset_id, recursive=True, force=False, limit=5000, override=False):
         preset = self.cfg.preset(preset_id)
         conv = {}
         active = self.db.active_paths()
-        out = {"total": 0, "convert": 0, "skip": 0, "unknown": 0, "error": 0, "converted": 0, "active": 0,
-               "src_bytes": 0, "est_out_bytes": 0, "convert_bytes": 0, "reasons": {}, "files": []}
+        prot = self.db.protected_paths()
+        direct = self._direct_files(paths)
+        out = {"total": 0, "convert": 0, "skip": 0, "unknown": 0, "error": 0, "converted": 0, "active": 0, "protected": 0,
+               "protected_direct": 0, "src_bytes": 0, "est_out_bytes": 0, "convert_bytes": 0, "reasons": {}, "files": []}
         files = []
         for p in paths:
             files.extend(self.walk_videos(self.safe_path(p), preset, recursive))
@@ -251,8 +265,13 @@ class Engine:
             except OSError:
                 size = 0
             out["src_bytes"] += size
+            pby = protected_by(f, prot)
+            if pby and f in direct:
+                out["protected_direct"] += 1
             if f in active:
                 action, reason = "active", "already queued"
+            elif pby and not (override and f in direct):
+                action, reason = "protected", "protected: never replaced" + ("" if pby == f else f" (folder {pby})")
             elif f in conv and not force:
                 action, reason = "converted", ("tried before; not enough savings, original kept"
                                                if conv[f]["result"] == "no_gain" else "already converted")
@@ -272,9 +291,12 @@ class Engine:
                                      "target_kbps": pl.get("target_kbps"), "size": size})
         return out
 
-    def enqueue(self, paths, preset_id, recursive=True, force=False, only_eligible=True, batch=None):
+    def enqueue(self, paths, preset_id, recursive=True, force=False, only_eligible=True, batch=None, override=False):
+        """override: convert protected files anyway, but only those picked one by one (never via a folder)."""
         preset = self.cfg.preset(preset_id)
         active = self.db.active_paths()
+        prot = self.db.protected_paths()
+        direct = self._direct_files(paths) if override else set()
         files = []
         for p in paths:
             files.extend(self.walk_videos(self.safe_path(p), preset, recursive))
@@ -286,6 +308,10 @@ class Engine:
             if f in active:
                 skipped += 1
                 continue
+            ovr = bool(protected_by(f, prot)) and f in direct
+            if protected_by(f, prot) and not ovr:
+                skipped += 1
+                continue
             if not force and f in conv:
                 skipped += 1
                 continue
@@ -294,12 +320,12 @@ class Engine:
                 if pl["action"] == "skip":
                     skipped += 1
                     continue
-            rows.append((f, preset["id"], preset["name"], int(force), "queued", pos, batch, now))
+            rows.append((f, preset["id"], preset["name"], int(force), "queued", pos, batch, now, int(ovr)))
             pos += 1
             active.add(f)
         if rows:
-            self.db.many("INSERT INTO jobs (path,preset_id,preset_name,force,status,position,batch,created_at) "
-                         "VALUES (?,?,?,?,?,?,?,?)", rows)
+            self.db.many("INSERT INTO jobs (path,preset_id,preset_name,force,status,position,batch,created_at,override_protect) "
+                         "VALUES (?,?,?,?,?,?,?,?,?)", rows)
             log.info("Queued %d file(s) with preset '%s'%s", len(rows), preset["name"], f" [{batch}]" if batch else "")
         self.kick()
         return {"queued": len(rows), "skipped": skipped, "total": len(files)}
@@ -422,6 +448,11 @@ class Engine:
                 return finish("failed", f"preset '{j['preset_id']}' no longer exists")
             L(f"Job {jid}: {src}")
             L(f"Preset: {preset['name']} ({preset['id']}){' [force]' if j['force'] else ''}")
+            pby = protected_by(src, self.db.protected_paths())
+            if pby and not j.get("override_protect"):
+                return finish("skipped", "protected: never replaced" + ("" if pby == src else f" (folder {pby})"))
+            if pby:
+                L("Protected, but converting it anyway: the user overrode protection for this file.")
             if not os.path.isfile(src):
                 return finish("failed", "source file no longer exists")
             try:

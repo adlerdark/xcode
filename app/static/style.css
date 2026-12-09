@@ -100,6 +100,7 @@ tbody tr:hover{background:#18202b}
 .b-convert{background:#1e3a8a55;color:#93c5fd;border-color:#1e3a8a}
 .b-converted,.b-done{background:#14532d55;color:#86efac;border-color:#166534}
 .b-skip,.b-skipped,.b-cancelled{background:#33415555;color:#94a3b8;border-color:#334155}
+.b-protected{background:#78350f55;color:#fcd34d;border-color:#92400e}
 .b-failed,.b-error{background:#7f1d1d55;color:#fca5a5;border-color:#7f1d1d}
 .b-queued{background:#4c1d9555;color:#c4b5fd;border-color:#5b21b6}
 .b-running{background:#78350f55;color:#fcd34d;border-color:#92400e}
