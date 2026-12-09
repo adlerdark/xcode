@@ -173,6 +173,16 @@ async def auth(request: Request, call_next):
     return await call_next(request)
 
 
+@app.middleware("http")
+async def static_revalidate(request: Request, call_next):
+    """The page's scripts and styles: the browser asks each time whether they changed (a cheap 304 when not),
+    so an updated Xcode isn't run with a copy of app.js cached from the version before."""
+    response = await call_next(request)
+    if request.url.path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
 @app.exception_handler(ValueError)
 async def value_error(_, e):
     return JSONResponse({"detail": str(e)}, status_code=400)
